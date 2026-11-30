@@ -143,8 +143,20 @@ All three notebooks ([SOC-L2-Events.ipynb](notebooks/SOC-L2-Events.ipynb), [SOC-
 
 ### Defender for Servers and Hunting Queries
 
-- [defender.tf](defender.tf): `enable_defender_for_servers` enables Defender for Servers (P1/P2 subplan per variable), WDATP integration (`azurerm_security_center_setting`), and the `MDE.Windows` / `MDE.Linux` extensions. **This setting applies to the entire subscription and incurs charges**; review before applying.
+- [defender.tf](defender.tf): `enable_defender_for_servers` enables Defender for Servers (P1/P2 subplan per variable) and WDATP integration (`azurerm_security_center_setting`). Defender for Cloud, not Terraform, provisions `MDE.Windows` / `MDE.Linux` with their onboarding configuration. **This setting applies to the entire subscription and incurs charges**; review before applying.
 - [sentinel_hunting.tf](sentinel_hunting.tf): 2 saved searches (HUNT-01 and HUNT-02) for proactive threat hunting, gated by `enable_sentinel_analytics`.
+
+#### Recovering from empty MDE extension settings
+
+The previous explicit extensions used empty `settings` and no onboarding `protected_settings`. This is consistent with the Windows null-expression and Linux `NoneType` provisioning failures, but guest extension logs are needed to confirm the exact failure. Retrying the same empty configuration or increasing timeouts does not supply onboarding data.
+
+The `removed` blocks in [defender.tf](defender.tf) relinquish Terraform ownership of both former resources, including their `[0]` instances, **without deleting the Azure extensions**. Review `terraform plan`: existing instances should be marked as no longer managed, not destroyed. Applying that reviewed plan records the handoff; it does not repair an existing failed extension. Review all other actions as well: enabled Ansible or log-generation resources may execute during a full apply.
+
+After the handoff, check **Defender for Cloud > Environment settings > subscription > Defender plans > Endpoint protection**. If an extension is still failed, inspect its detailed status and logs first. Once the empty onboarding configuration is confirmed, remove only that failed extension from **VM > Extensions**, then allow Defender for Cloud to redeploy it. Do not delete healthy extensions or uninstall/offboard the sensor. These recovery actions are manual and are not executed by this code.
+
+Requirements: permission to manage `Microsoft.Security` subscription settings (for example Security Admin), permission to delete a failed VM extension if needed, a running VM with a healthy Azure VM Agent, a supported OS, Python 3 on Linux, and outbound connectivity to Defender endpoints. Legacy subscriptions may require the additional Linux integration opt-in. Provisioning is asynchronous: successful `apply` is not proof of endpoint protection. Verify extension `Provisioning succeeded`, Windows `Sense` service / onboarding status or Linux `mdatp health`, and an onboarded, reporting device in Defender inventory (discovery alone is insufficient). No additional MMA/OMS auto-provisioning resource is needed.
+
+See Microsoft's [integration and troubleshooting guide](https://learn.microsoft.com/en-us/azure/defender-for-cloud/enable-defender-for-endpoint). This correction is locally validated only; recovery in Azure remains to be verified.
 
 > **Cost note:** the compute instance **bills hourly while running** and has no auto-shutdown setting in the provider. Stop it manually in the portal or configure an auto-shutdown schedule when not in use. Validate VM family quotas before changing sizes.
 

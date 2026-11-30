@@ -143,8 +143,20 @@ Los tres notebooks ([SOC-L2-Events.ipynb](notebooks/SOC-L2-Events.ipynb), [SOC-L
 
 ### Defender for Servers y hunting queries
 
-- [defender.tf](defender.tf): con `enable_defender_for_servers` activa Defender for Servers (subplan P1/P2 según variable), la integración WDATP (`azurerm_security_center_setting`) y las extensiones MDE.Windows / MDE.Linux. **El alcance es toda la suscripción y genera costo**; revisar antes de aplicar.
+- [defender.tf](defender.tf): con `enable_defender_for_servers` activa Defender for Servers (subplan P1/P2 según variable) y la integración WDATP (`azurerm_security_center_setting`). Defender for Cloud, no Terraform, aprovisiona `MDE.Windows` / `MDE.Linux` con su configuración de onboarding. **El alcance es toda la suscripción y genera costo**; revisar antes de aplicar.
 - [sentinel_hunting.tf](sentinel_hunting.tf): 2 saved searches (HUNT-01 y HUNT-02) para caza manual, condicionadas a `enable_sentinel_analytics`.
+
+#### Recuperación de extensiones MDE con configuración vacía
+
+Las extensiones explícitas anteriores usaban `settings` vacíos y no incluían `protected_settings` de onboarding. Esto es compatible con los errores de expresión nula en Windows y `NoneType` en Linux, pero los logs de las extensiones dentro de las VM son necesarios para confirmar el fallo exacto. Reintentar la misma configuración vacía o aumentar los timeouts no aporta los datos de onboarding.
+
+Los bloques `removed` de [defender.tf](defender.tf) retiran de la administración de Terraform ambos recursos anteriores, incluidas sus instancias `[0]`, **sin eliminar las extensiones en Azure**. Revisa `terraform plan`: las instancias existentes deben aparecer como no administradas, no como destruidas. Aplicar ese plan revisado registra el traspaso; no repara una extensión ya fallida. Revisa también las demás acciones: los recursos habilitados de Ansible o generación de logs pueden ejecutarse durante un apply completo.
+
+Tras el traspaso, comprueba **Defender for Cloud > Environment settings > suscripción > Defender plans > Endpoint protection**. Si una extensión sigue fallida, revisa primero su estado detallado y sus logs. Confirmada la configuración de onboarding vacía, elimina únicamente esa extensión fallida desde **VM > Extensions** y permite que Defender for Cloud la vuelva a aprovisionar. No elimines extensiones sanas ni desinstales o retires del onboarding el sensor. Estas acciones de recuperación son manuales y este código no las ejecuta.
+
+Requisitos: permisos para administrar la configuración de suscripción `Microsoft.Security` (por ejemplo Security Admin), permiso para eliminar una extensión VM fallida si es necesario, VM encendida con Azure VM Agent operativo, SO compatible, Python 3 en Linux y salida a los endpoints de Defender. Las suscripciones antiguas pueden requerir habilitar adicionalmente la integración Linux. El aprovisionamiento es asíncrono: un `apply` correcto no demuestra protección del endpoint. Verifica `Provisioning succeeded`, servicio `Sense` / estado de onboarding en Windows o `mdatp health` en Linux y un dispositivo incorporado que reporte en el inventario de Defender (el descubrimiento por sí solo no basta). No se necesita un recurso adicional de autoaprovisionamiento MMA/OMS.
+
+Consulta la [guía de integración y diagnóstico de Microsoft](https://learn.microsoft.com/en-us/azure/defender-for-cloud/enable-defender-for-endpoint). Esta corrección solo se valida localmente; la recuperación en Azure queda pendiente de verificar.
 
 > **Costo:** la compute instance **factura por hora mientras está encendida** y no tiene apagado automático en el provider. Detenerla manualmente en el portal o programar un apagado cuando no se use. Las cuotas de la familia de VM deben validarse antes de cambiar el tamaño.
 
